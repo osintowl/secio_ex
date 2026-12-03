@@ -47,6 +47,59 @@ defmodule SecioEx.EndpointsTest do
     assert {:ok, _} = SecioEx.DirectorsApi.search_by_ticker("AAPL", key_opts())
     assert_received {:http, "POST", _, "/directors-and-board-members", _, body, _}
     assert body["query"] == "ticker:AAPL"
+
+    assert {:ok, _} = SecioEx.QueryApi.search_by_ticker("brk.b", key_opts())
+    assert_received {:http, _, _, _, _, body, _}
+    assert body["query"] == ~s(ticker:"BRK.B")
+
+    assert {:ok, _} = SecioEx.QueryApi.search_form_type("8-K/A", key_opts())
+    assert_received {:http, _, _, _, _, body, _}
+    assert body["query"] == ~s(formType:"8-K/A")
+
+    assert {:ok, _} = SecioEx.DirectorsApi.search_by_name("Ann Lee", key_opts())
+    assert_received {:http, _, _, "/directors-and-board-members", _, body, _}
+    assert body["query"] == ~s(directors.name:"Ann Lee")
+
+    assert {:ok, _} = SecioEx.NportDataApi.by_registrant("0000842790", key_opts())
+    assert_received {:http, _, _, "/form-nport", _, body, _}
+    assert body["query"] == "genInfo.regCik:0000842790"
+
+    assert {:ok, _} = SecioEx.FullTextSearch.search_exact_phrase("say \"hello\"", key_opts())
+    assert_received {:http, _, _, "/full-text-search", _, body, _}
+    assert body["query"] == ~s("say \\"hello\\"")
+
+    assert {:ok, _} = SecioEx.FullTextSearch.search_wildcard("oil-gas", key_opts())
+    assert_received {:http, _, _, "/full-text-search", _, body, _}
+    assert body["query"] == "oil\\-gas*"
+
+    assert {:ok, _} =
+             SecioEx.FullTextSearch.search_any_of(["qualified opinion", "except for"], key_opts())
+
+    assert_received {:http, _, _, "/full-text-search", _, body, _}
+    assert body["query"] == ~s("qualified opinion" OR "except for")
+
+    assert {:ok, _} = SecioEx.SubsidiaryApi.search("ticker:TSLA", key_opts() ++ [size: 0])
+    assert_received {:http, _, _, "/subsidiaries", _, body, _}
+    assert body["size"] == 0
+    assert body["query"] == "ticker:TSLA"
+
+    assert {:ok, _} = SecioEx.QueryApi.search("*", key_opts() ++ [from: "0", size: "50"])
+    assert_received {:http, _, _, _, _, body, _}
+    assert body["from"] == 0
+    assert body["size"] == 50
+    assert body["query"] == "*"
+
+    assert_raise ArgumentError, ~r/size cannot exceed 50/, fn ->
+      SecioEx.QueryApi.search("ticker:AAPL", key_opts() ++ [size: 51])
+    end
+
+    assert_raise ArgumentError, ~r/size cannot exceed 50/, fn ->
+      SecioEx.QueryApi.search("ticker:AAPL", key_opts() ++ [size: "51"])
+    end
+
+    assert_raise ArgumentError, ~r/unmatched quote/, fn ->
+      SecioEx.QueryApi.search("ticker:\"AAPL", key_opts())
+    end
   end
 
   test "structured 8-K item numbers map onto dataset fields" do
@@ -367,8 +420,8 @@ defmodule SecioEx.EndpointsTest do
     fn conn ->
       send(
         self(),
-        {:http, conn.method, conn.host, conn.request_path, conn.query_params, conn.body_params,
-         conn.req_headers}
+        {:http, conn.method, conn.host, conn.request_path, conn.query_params,
+         SecioEx.TestHTTP.body(conn), conn.req_headers}
       )
 
       Req.Test.json(conn, %{ok: true})

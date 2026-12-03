@@ -28,17 +28,7 @@ defmodule SecioEx.EnforcementActions do
 
   @doc "Actions that name a ticker, for example `IEP`."
   def by_ticker(ticker, opts \\ []) do
-    search("entities.ticker:#{normalize_ticker(ticker)}", opts)
-  end
-
-  defp normalize_ticker(ticker) do
-    ticker = ticker |> to_string() |> String.trim() |> String.upcase()
-
-    if ticker == "" do
-      raise ArgumentError, "ticker is empty"
-    end
-
-    ticker
+    search(SecioEx.Lucene.ticker("entities.ticker", ticker), opts)
   end
 
   SecioEx.Search.pages()

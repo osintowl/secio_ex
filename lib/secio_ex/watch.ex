@@ -5,7 +5,8 @@ defmodule SecioEx.Watch do
   `mix secio.monitor` is the terminal. `Watch` is the process other
   applications start. It opens a single `SecioEx.StreamApi` connection and
   runs every rule against each filing. The stream does not replay filings
-  from before the socket connected.
+  from before the socket connected. `backfill/2` runs one rule through
+  filing search for that older range.
 
   A rule matches with the same form, ticker, and CIK behaviour as
   `SecioEx.StreamFilter`. `:items` matches 8-K item numbers such as `"1.05"`,
@@ -111,6 +112,50 @@ defmodule SecioEx.Watch do
     match_rule?(compile_rule(rule), filing)
   end
 
+  @doc """
+  Fetch filings that match a rule from before the socket connected.
+
+  The live stream does not replay. `backfill/2` turns `:form_types`,
+  `:tickers`, `:ciks`, and `:items` into a Lucene query and walks
+  `SecioEx.Pages`. Pass `:from_date` and `:to_date` to split that range
+  with `Pages.all_between/3`. Without those dates, one window is walked
+  and the walk stops at 10,000 hits.
+
+  Each filing is checked with `matches?/2` again, so `:min` still applies.
+  `:min` is not part of the query. A rule that has none of a form type,
+  ticker, CIK, or item raises, because that search would scan every filing.
+
+  `:search` defaults to `&SecioEx.QueryApi.search/2`. This function does
+  not open a socket. `8-K` also searches `8-K/A`, and an `:items` rule
+  with no form type searches `8-K` and `8-K/A`.
+
+  ## Examples
+
+      SecioEx.Watch.backfill(
+        [name: :cyber, items: ["1.05"], min: :critical],
+        from_date: "2024-01-01",
+        to_date: "2024-01-31"
+      )
+  """
+  def backfill(rule, opts \\ []) do
+    compiled = compile_rule(rule)
+    query = backfill_query!(compiled)
+    search = Keyword.get(opts, :search, &SecioEx.QueryApi.search/2)
+    page_opts = Keyword.drop(opts, [:search])
+
+    result =
+      if Keyword.has_key?(page_opts, :from_date) or Keyword.has_key?(page_opts, :to_date) do
+        SecioEx.Pages.all_between(search, query, page_opts)
+      else
+        SecioEx.Pages.all(
+          fn page -> search.(query, Keyword.merge(page_opts, page)) end,
+          page_opts
+        )
+      end
+
+    filter_backfill(result, compiled)
+  end
+
   @impl true
   def init({opts, rules, parent, ref}) do
     subscriber = opts[:subscriber]
@@ -205,6 +250,66 @@ defmodule SecioEx.Watch do
 
   defp severity_ok?(filing, min) do
     Map.fetch!(@rank, FilingView.signal(filing)) >= Map.fetch!(@rank, min)
+  end
+
+  defp filter_backfill({:ok, rows}, compiled) do
+    {:ok, keep_matches(rows, compiled)}
+  end
+
+  defp filter_backfill({:error, %{records: records} = error}, compiled) do
+    {:error, %{error | records: keep_matches(records, compiled)}}
+  end
+
+  defp filter_backfill(other, _compiled), do: other
+
+  defp keep_matches(rows, compiled) when is_list(rows) do
+    Enum.filter(rows, fn
+      %{} = filing -> match_rule?(compiled, filing)
+      _other -> false
+    end)
+  end
+
+  defp backfill_query!(compiled) do
+    groups =
+      [
+        form_clauses(compiled),
+        ticker_clauses(compiled),
+        cik_clauses(compiled),
+        item_clauses(compiled)
+      ]
+      |> Enum.reject(&(&1 == []))
+      |> Enum.map(&SecioEx.Lucene.any/1)
+
+    if groups == [] do
+      raise ArgumentError, "backfill needs a form type, ticker, CIK, or item"
+    end
+
+    SecioEx.Lucene.all(groups)
+  end
+
+  defp form_clauses(%{filter: %{form_types: []}, items: items}) when items != [] do
+    form_terms(["8-K"])
+  end
+
+  defp form_clauses(%{filter: %{form_types: forms}}), do: form_terms(forms)
+
+  defp form_terms(forms) do
+    forms
+    |> Enum.flat_map(fn form -> [form, form <> "/A"] end)
+    |> Enum.uniq()
+    |> Enum.map(&SecioEx.Lucene.phrase("formType", &1))
+  end
+
+  defp ticker_clauses(%{filter: %{tickers: tickers}}) do
+    Enum.map(tickers, &SecioEx.Lucene.ticker/1)
+  end
+
+  defp cik_clauses(%{filter: %{ciks: ciks}}) do
+    Enum.map(ciks, &SecioEx.Lucene.cik/1)
+  end
+
+  defp item_clauses(%{items: items}) do
+    Enum.map(items, &SecioEx.Lucene.phrase("items", "Item " <> &1))
   end
 
   defp compile_all(rules) when is_map(rules) and not is_struct(rules), do: [compile_rule(rules)]

@@ -36,12 +36,12 @@ defmodule SecioEx.Form8K do
 
   @doc "8-K filings for a ticker."
   def by_ticker(ticker, opts \\ []) when is_binary(ticker) do
-    search("ticker:#{String.upcase(String.trim(ticker))}", opts)
+    search(SecioEx.Lucene.ticker(ticker), opts)
   end
 
-  @doc "8-K filings for a CIK. Leading zeros are not added."
+  @doc "8-K filings for a CIK. Leading zeros are removed and none are added."
   def by_cik(cik, opts \\ []) do
-    search("cik:#{cik}", opts)
+    search(SecioEx.Lucene.cik(cik), opts)
   end
 
   @doc """

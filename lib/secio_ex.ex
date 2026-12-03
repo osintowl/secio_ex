@@ -21,6 +21,7 @@ defmodule SecioEx do
         )
 
   `SecioEx.Watch` is one socket and many rules. A callback runs in its own process.
+  `Watch.backfill/2` replays one rule through filing search.
 
   ## Filing and dataset APIs
 
@@ -30,6 +31,12 @@ defmodule SecioEx do
   Lucene searches expose `stream/2` and `all/2`. One query window stops at
   10,000 hits. `SecioEx.Pages.date_windows/3` splits a longer date range.
   Full-text search walks `:page` instead, 100 filings per page.
+
+  Build field clauses with `SecioEx.Lucene`. A plain ticker stays `ticker:AAPL`.
+  A class share, a form type, or a name is quoted, so `BRK.B` and `8-K/A`
+  cannot be read as operators. A timezone-less `filedAt` bound is US Eastern.
+  `search/2` rejects an empty query, a query longer than 3,500 characters,
+  an unmatched quote or bracket, and a page window past 10,000 hits.
 
     * `SecioEx.QueryApi` — filing search
     * `SecioEx.FullTextSearch` — full-text search
@@ -44,7 +51,7 @@ defmodule SecioEx do
     * `SecioEx.FormD` — exempt offerings
     * `SecioEx.FormS1` — S-1 and 424B4
     * `SecioEx.RegA` — Regulation A search, Form 1-A, 1-K, and 1-Z
-    * `SecioEx.InsiderTradingApi` — Forms 3, 4, and 5
+    * `SecioEx.InsiderTradingApi` — Forms 3, 4, and 5. `net_shares/1` sums non-derivative shares per owner
     * `SecioEx.NportDataApi` — Form N-PORT
     * `SecioEx.NcenDataApi` — Form N-CEN
     * `SecioEx.NpxDataApi` — Form N-PX metadata and voting records

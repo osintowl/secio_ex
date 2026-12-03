@@ -26,13 +26,7 @@ defmodule SecioEx.AdministrativeProceedings do
 
   @doc "Proceedings that name a ticker."
   def by_ticker(ticker, opts \\ []) do
-    ticker = ticker |> to_string() |> String.trim() |> String.upcase()
-
-    if ticker == "" do
-      raise ArgumentError, "ticker is empty"
-    end
-
-    search("entities.ticker:#{ticker}", opts)
+    search(SecioEx.Lucene.ticker("entities.ticker", ticker), opts)
   end
 
   SecioEx.Search.pages()

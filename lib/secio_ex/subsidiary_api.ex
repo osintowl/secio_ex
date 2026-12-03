@@ -26,12 +26,12 @@ defmodule SecioEx.SubsidiaryApi do
 
   @doc "Subsidiary lists for a parent ticker."
   def by_ticker(ticker, opts \\ []) when is_binary(ticker) do
-    search("ticker:#{String.upcase(String.trim(ticker))}", opts)
+    search(SecioEx.Lucene.ticker(ticker), opts)
   end
 
-  @doc "Subsidiary lists for a parent CIK."
+  @doc "Subsidiary lists for a parent CIK. Leading zeros are removed and none are added."
   def by_cik(cik, opts \\ []) do
-    search("cik:#{cik}", opts)
+    search(SecioEx.Lucene.cik(cik), opts)
   end
 
   SecioEx.Search.pages()

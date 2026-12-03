@@ -202,6 +202,43 @@ defmodule SecioEx.PagesTest do
              )
 
     assert_received {:q, "releasedAt:[2024-03-01 TO 2024-03-01]", 0, 10, nil}
+
+    assert {:ok, []} =
+             SecioEx.Pages.all_between(search, "  *  ",
+               from_date: "2024-03-02",
+               to_date: "2024-03-02"
+             )
+
+    assert_received {:q, "filedAt:[2024-03-02 TO 2024-03-02]", 0, 50, nil}
+
+    assert {:ok, []} =
+             SecioEx.Pages.all_between(search, "",
+               from_date: "2024-03-03",
+               to_date: "2024-03-03"
+             )
+
+    assert_received {:q, "filedAt:[2024-03-03 TO 2024-03-03]", 0, 50, nil}
+
+    assert_raise ArgumentError, ~r/unmatched bracket/, fn ->
+      SecioEx.Pages.all_between(search, "ticker:(AAPL",
+        from_date: "2024-01-01",
+        to_date: "2024-01-02"
+      )
+    end
+
+    assert_raise ArgumentError, ~r/control character/, fn ->
+      SecioEx.Pages.all_between(search, "\fticker:AAPL",
+        from_date: "2024-01-01",
+        to_date: "2024-01-02"
+      )
+    end
+
+    assert_raise ArgumentError, ~r/control character/, fn ->
+      SecioEx.Pages.all_between(search, "\f",
+        from_date: "2024-01-01",
+        to_date: "2024-01-02"
+      )
+    end
   end
 
   test "a failed later window keeps earlier records" do
@@ -224,9 +261,10 @@ defmodule SecioEx.PagesTest do
 
   test "module pagination sends the endpoint page size" do
     plug = fn conn ->
-      from = conn.body_params["from"]
-      size = conn.body_params["size"]
-      send(self(), {:page, conn.request_path, from, size, conn.body_params["query"]})
+      body = SecioEx.TestHTTP.body(conn)
+      from = body["from"]
+      size = body["size"]
+      send(self(), {:page, conn.request_path, from, size, body["query"]})
       rows = Enum.slice(for(id <- 0..4, do: %{"id" => id}), from, size)
 
       Req.Test.json(conn, %{
@@ -243,8 +281,29 @@ defmodule SecioEx.PagesTest do
     assert_received {:page, "/form-144", 2, 2, "ticker:AAPL"}
     assert_received {:page, "/form-144", 4, 2, "ticker:AAPL"}
 
+    plug = fn conn ->
+      body = SecioEx.TestHTTP.body(conn)
+      send(self(), {:window, body["from"], body["size"]})
+
+      Req.Test.json(conn, %{
+        "filings" => [%{"id" => body["from"]}],
+        "total" => %{"value" => 10_000, "relation" => "gte"}
+      })
+    end
+
+    assert {:ok, [%{"id" => 9980}]} =
+             SecioEx.QueryApi.all("*",
+               api_key: @key,
+               plug: plug,
+               from: 9980,
+               size: 30,
+               limit: 100
+             )
+
+    assert_received {:window, 9980, 20}
+
     nport = fn conn ->
-      send(self(), {:nport, conn.body_params["size"]})
+      send(self(), {:nport, SecioEx.TestHTTP.body(conn)["size"]})
 
       Req.Test.json(conn, %{
         "data" => [%{"id" => 1}],
@@ -256,7 +315,7 @@ defmodule SecioEx.PagesTest do
     assert_received {:nport, 10}
 
     sro = fn conn ->
-      send(self(), {:sro, conn.body_params["size"]})
+      send(self(), {:sro, SecioEx.TestHTTP.body(conn)["size"]})
 
       Req.Test.json(conn, %{
         "data" => [%{"id" => 1}],
@@ -268,7 +327,8 @@ defmodule SecioEx.PagesTest do
     assert_received {:sro, 100}
 
     filings = fn conn ->
-      send(self(), {:filings, conn.body_params["from"], Map.has_key?(conn.body_params, "size")})
+      body = SecioEx.TestHTTP.body(conn)
+      send(self(), {:filings, body["from"], Map.has_key?(body, "size")})
 
       Req.Test.json(conn, %{
         "filings" => [%{"id" => 1}],

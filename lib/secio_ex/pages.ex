@@ -37,7 +37,10 @@ defmodule SecioEx.Pages do
 
   One window cannot pass 10,000 hits. Split a date range with `date_windows/3`,
   `all_between/3`, or `stream_between/3`, and leave that date field out of the
-  query you pass in. Each window still stops at 10,000 hits.
+  query you pass in. Each window still stops at 10,000 hits. The added clause
+  is `SecioEx.Lucene.range/3`. The query you pass in is checked with
+  `SecioEx.Lucene.validate_query!/1` before the first request. The last
+  offset page asks only for the rows that still fit in the 10,000-hit window.
   """
 
   @max_window 10_000
@@ -107,7 +110,8 @@ defmodule SecioEx.Pages do
   `search` is a function `(query, opts -> {:ok, body} | {:error, reason})`.
   Required options are `:from_date` and `:to_date`. `:date_field` defaults to
   `"filedAt"`. `:window_days` defaults to 31. The field clause is ANDed with
-  `query` unless the query is empty or `"*"`.
+  `query` unless the query is empty or `"*"`. Surrounding spaces are ignored
+  for that check. A control character is rejected before the query is trimmed.
   """
   def all_between(search, query, opts \\ []) when is_function(search, 2) and is_binary(query) do
     reduce_windows(search, query, opts, [], fn search, query, opts, acc ->
@@ -274,7 +278,10 @@ defmodule SecioEx.Pages do
     end
   end
 
-  defp args(%{mode: :offset, from: from, size: size}), do: [from: from, size: size]
+  defp args(%{mode: :offset, from: from, size: size}) do
+    [from: from, size: min(size, @max_window - from)]
+  end
+
   defp args(%{mode: :page, page: page}), do: [page: page]
 
   defp init(opts, mode) do
@@ -365,18 +372,21 @@ defmodule SecioEx.Pages do
   end
 
   defp and_range(query, field, from, to) do
-    clause = "#{field}:[#{from} TO #{to}]"
-    if String.trim(query) in ["", "*"], do: clause, else: "(#{String.trim(query)}) AND #{clause}"
+    clause = SecioEx.Lucene.range(field, from, to)
+
+    if String.match?(query, ~r/\p{Cc}/u) do
+      raise ArgumentError, "query contains a control character"
+    end
+
+    case SecioEx.Lucene.trim_query(query) do
+      "" -> clause
+      "*" -> clause
+      query -> "(#{SecioEx.Lucene.validate_query!(query)}) AND #{clause}"
+    end
   end
 
   defp date_field!(opts) do
-    field = Keyword.get(opts, :date_field, "filedAt")
-
-    unless is_binary(field) and String.match?(field, ~r/^[A-Za-z][A-Za-z0-9_.]*$/) do
-      raise ArgumentError, "invalid date field"
-    end
-
-    field
+    SecioEx.Lucene.field!(Keyword.get(opts, :date_field, "filedAt"))
   end
 
   defp required!(opts, key) do

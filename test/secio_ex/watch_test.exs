@@ -142,6 +142,102 @@ defmodule SecioEx.WatchTest do
              )
   end
 
+  test "backfill searches the rule and drops rows that miss the signal floor" do
+    parent = self()
+
+    search = fn query, opts ->
+      send(parent, {:search, query, opts})
+
+      {:ok,
+       %{
+         "filings" => [
+           eight_k(["1.05"]) |> Map.put("accessionNo", "keep"),
+           eight_k(["2.02"]) |> Map.put("accessionNo", "high"),
+           %{"formType" => "10-K", "items" => ["1.05"], "accessionNo" => "other"}
+         ],
+         "total" => %{"value" => 3, "relation" => "eq"}
+       }}
+    end
+
+    assert {:ok, filings} =
+             SecioEx.Watch.backfill(
+               [name: :cyber, items: ["1.05"], min: :critical],
+               search: search,
+               api_key: @key,
+               size: 10
+             )
+
+    assert Enum.map(filings, & &1["accessionNo"]) == ["keep"]
+
+    assert_received {:search, query, opts}
+    assert query == ~s|((formType:"8-K") OR (formType:"8-K/A")) AND (items:"Item 1.05")|
+    assert opts[:from] == 0
+    assert opts[:size] == 10
+    assert opts[:api_key] == @key
+    refute Keyword.has_key?(opts, :search)
+    refute_received {:search, _, _}
+  end
+
+  test "backfill quotes tickers, keeps the amendment, and ANDs the date window" do
+    parent = self()
+
+    search = fn query, opts ->
+      send(parent, {:search, query, opts[:from]})
+      {:ok, %{"filings" => [], "total" => %{"value" => 0, "relation" => "eq"}}}
+    end
+
+    assert {:ok, []} =
+             SecioEx.Watch.backfill(
+               [name: :class, form_types: ["4"], tickers: ["brk.b"], ciks: ["0000320193"]],
+               search: search,
+               from_date: "2024-01-01",
+               to_date: "2024-01-03",
+               window_days: 31
+             )
+
+    assert_received {:search, query, 0}
+
+    assert query ==
+             ~s|(((formType:"4") OR (formType:"4/A")) AND (ticker:"BRK.B") AND (cik:320193)) AND filedAt:[2024-01-01 TO 2024-01-03]|
+  end
+
+  test "backfill keeps matching rows when a later page fails" do
+    match = %{"formType" => "4", "ticker" => "AAPL", "accessionNo" => "keep"}
+    noise = %{"formType" => "4", "ticker" => "MSFT", "accessionNo" => "drop"}
+
+    search = fn _query, opts ->
+      case opts[:from] do
+        0 ->
+          {:ok, %{"filings" => [match, noise], "total" => %{"value" => 3, "relation" => "eq"}}}
+
+        2 ->
+          {:error, %{status_code: 503}}
+      end
+    end
+
+    assert {:error, %{reason: %{status_code: 503}, records: [^match]}} =
+             SecioEx.Watch.backfill(
+               [name: :insiders, form_types: "4", tickers: "aapl"],
+               search: search,
+               size: 2
+             )
+  end
+
+  test "backfill refuses a floor with nothing to search" do
+    assert_raise ArgumentError, ~r/form type, ticker, CIK, or item/, fn ->
+      SecioEx.Watch.backfill([name: :all, min: :critical],
+        search: fn _query, _opts -> flunk("searched") end
+      )
+    end
+
+    assert_raise ArgumentError, ~r/to_date/, fn ->
+      SecioEx.Watch.backfill([name: :cyber, items: ["1.05"]],
+        from_date: "2024-01-01",
+        search: fn _query, _opts -> flunk("searched") end
+      )
+    end
+  end
+
   defp eight_k(items) do
     %{"formType" => "8-K", "items" => items, "ticker" => "AAPL"}
   end

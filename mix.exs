@@ -4,7 +4,7 @@ defmodule SecioEx.MixProject do
   def project do
     [
       app: :secio_ex,
-      version: "0.2.0",
+      version: "0.2.1",
       elixir: "~> 1.17",
       start_permanent: Mix.env() == :prod,
       deps: deps(),
@@ -27,7 +27,7 @@ defmodule SecioEx.MixProject do
       {:finch, "~> 0.21"},
       {:ex_doc, "~> 0.31", only: :dev, runtime: false},
       {:plug, "~> 1.15", only: :test},
-      {:req, "~> 0.5 or ~> 0.6 or ~> 0.7"}
+      {:req, "~> 0.6.2 or ~> 0.7.0"}
     ]
   end
 

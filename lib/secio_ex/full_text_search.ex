@@ -2,7 +2,11 @@ defmodule SecioEx.FullTextSearch do
   @fulltext_url "https://api.sec-api.io/full-text-search"
 
   @moduledoc """
-  A way to do a Full text search of SEC filings and get back a list of them. 
+  Full-text search of SEC filings.
+
+  `search/2` sends the query text as sec-api.io stores it. The helpers quote
+  phrases, escape a one-word wildcard, and join alternatives with `OR`.
+  Dates passed as `:start_date` and `:end_date` must be `YYYY-MM-DD`.
   """
 
   @doc """
@@ -34,6 +38,8 @@ defmodule SecioEx.FullTextSearch do
       )
   """
   def search(query, opts \\ []) when is_binary(query) do
+    query = SecioEx.Lucene.validate_query!(query)
+
     payload =
       %{
         "query" => query
@@ -50,7 +56,7 @@ defmodule SecioEx.FullTextSearch do
   end
 
   @doc """
-  Helper function to search for an exact phrase.
+  Search for one phrase. Quotes and backslashes inside the phrase are escaped.
 
   ## Examples
       iex> SecioEx.FullTextSearch.search_exact_phrase("substantial doubt",
@@ -58,11 +64,11 @@ defmodule SecioEx.FullTextSearch do
       )
   """
   def search_exact_phrase(phrase, opts \\ []) do
-    search(~s("#{phrase}"), opts)
+    search(SecioEx.Lucene.quoted(phrase), opts)
   end
 
   @doc """
-  Helper function to search with wildcards.
+  Search a one-word prefix. `gas` is sent as `gas*`. A hyphen in the word is escaped.
 
   ## Examples
       iex> SecioEx.FullTextSearch.search_wildcard("gas",
@@ -70,24 +76,23 @@ defmodule SecioEx.FullTextSearch do
       )
   """
   def search_wildcard(term, opts \\ []) do
-    search("#{term}*", opts)
+    search(SecioEx.Lucene.prefix(term), opts)
   end
 
   @doc """
-  Helper function to search with multiple terms using OR.
+  Search for any of these phrases. Each phrase is quoted and joined with `OR`.
 
   ## Examples
       iex> SecioEx.FullTextSearch.search_any_of(["qualified opinion", "except for"],
         api_key: "your_api_key"
       )
   """
-  def search_any_of(terms, opts \\ []) when is_list(terms) do
-    query =
-      terms
-      |> Enum.map(&~s("#{&1}"))
-      |> Enum.join(" OR ")
+  def search_any_of(terms, opts \\ [])
 
-    search(query, opts)
+  def search_any_of([], _opts), do: raise(ArgumentError, "query is empty")
+
+  def search_any_of(terms, opts) when is_list(terms) do
+    search(terms |> Enum.map(&SecioEx.Lucene.quoted/1) |> Enum.join(" OR "), opts)
   end
 
   @doc """
@@ -122,13 +127,22 @@ defmodule SecioEx.FullTextSearch do
     Map.put(payload, "formTypes", form_types)
   end
 
-  defp maybe_add_dates(payload, nil, nil), do: payload
-
   defp maybe_add_dates(payload, start_date, end_date) do
+    start_date = iso_date(start_date)
+    end_date = iso_date(end_date)
+
+    if start_date && end_date && start_date > end_date do
+      raise ArgumentError, "start is after end"
+    end
+
     payload
     |> maybe_put("startDate", start_date)
     |> maybe_put("endDate", end_date)
   end
+
+  defp iso_date(nil), do: nil
+  defp iso_date(""), do: nil
+  defp iso_date(value), do: SecioEx.Lucene.iso_date!(value)
 
   defp maybe_add_ciks(payload, nil), do: payload
 

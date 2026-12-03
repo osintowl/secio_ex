@@ -4,7 +4,11 @@ defmodule SecioEx.DirectorsApi do
   @directorsapi_url "https://api.sec-api.io/directors-and-board-members"
 
   @moduledoc """
-  The Directors API for accessing information about directors and board members of public companies.
+  Directors and board members.
+
+  `search_by_ticker/2` quotes a class share such as `BRK.B`. `search_by_name/2`
+  quotes the name. `search_by_cik/2` searches the CIK with leading zeros removed.
+  `search_by_date_range/2` builds `filedAt:[YYYY-MM-DD TO YYYY-MM-DD]`.
   """
 
   @doc """
@@ -38,8 +42,7 @@ defmodule SecioEx.DirectorsApi do
       {:ok, %{"total" => %{"value" => 15, "relation" => "eq"}, "data" => [...]}}
   """
   def search_by_ticker(ticker, opts \\ []) do
-    query = "ticker:#{ticker}"
-    search(query, opts)
+    search(SecioEx.Lucene.ticker(ticker), opts)
   end
 
   @doc """
@@ -50,8 +53,7 @@ defmodule SecioEx.DirectorsApi do
       {:ok, %{"total" => %{"value" => 5, "relation" => "eq"}, "data" => [...]}}
   """
   def search_by_name(name, opts \\ []) do
-    query = "directors.name:#{name}"
-    search(query, opts)
+    search(SecioEx.Lucene.phrase("directors.name", name), opts)
   end
 
   @doc """
@@ -62,8 +64,7 @@ defmodule SecioEx.DirectorsApi do
       {:ok, %{"total" => %{"value" => 1000, "relation" => "eq"}, "data" => [...]}}
   """
   def search_by_date_range(start_date, end_date, opts \\ []) do
-    query = "filedAt:[#{start_date} TO #{end_date}]"
-    search(query, opts)
+    search(SecioEx.Lucene.range("filedAt", start_date, end_date), opts)
   end
 
   @doc """
@@ -74,8 +75,7 @@ defmodule SecioEx.DirectorsApi do
       {:ok, %{"total" => %{"value" => 10, "relation" => "eq"}, "data" => [...]}}
   """
   def search_by_cik(cik, opts \\ []) do
-    query = "cik:#{cik}"
-    search(query, opts)
+    search(SecioEx.Lucene.cik(cik), opts)
   end
 
   SecioEx.Search.pages()

@@ -19,13 +19,22 @@ defmodule SecioEx.Client do
 
   `opts` accepts `:from`, `:size`, `:sort`, plus the options of `post/3`.
   Sort is omitted when it is nil. `from` defaults to 0 and `size` to 50.
+  `from` and `size` may be integers or digit strings.
+
+  The query is checked with `SecioEx.Lucene.validate_query!/1`. `from + size`
+  cannot exceed 10,000.
   """
   def search(path, query, opts \\ []) when is_binary(query) do
+    query = SecioEx.Lucene.validate_query!(query)
+
+    {from, size} =
+      SecioEx.Lucene.window!(Keyword.get(opts, :from, 0), Keyword.get(opts, :size, 50))
+
     body =
       %{
         "query" => query,
-        "from" => Keyword.get(opts, :from, 0),
-        "size" => Keyword.get(opts, :size, 50)
+        "from" => from,
+        "size" => size
       }
       |> maybe_put("sort", opts[:sort])
 
@@ -51,16 +60,10 @@ defmodule SecioEx.Client do
   @doc "EDGAR entity sort. This dataset has no `filedAt` field."
   def cik_updated_desc, do: [%{"cikUpdatedAt" => %{"order" => "desc"}}]
 
-  @doc "Quote a Lucene field value."
-  def phrase(field, value) do
-    escaped =
-      value
-      |> to_string()
-      |> String.replace("\\", "\\\\")
-      |> String.replace("\"", "\\\"")
-
-    ~s(#{field}:"#{escaped}")
-  end
+  @doc """
+  Quote a Lucene field value. See `SecioEx.Lucene.phrase/2`.
+  """
+  def phrase(field, value), do: SecioEx.Lucene.phrase(field, to_string(value))
 
   @doc "Encode one path segment."
   def encode_segment(value) do
@@ -123,7 +126,7 @@ defmodule SecioEx.Client do
         retry: :transient,
         max_retries: Keyword.get(opts, :max_retries, 2),
         retry_log_level: false,
-        finch: [name: SecioEx.Finch]
+        finch: finch_options()
       ]
       |> maybe_params(params)
       |> maybe_opt(:into, opts[:into])
@@ -155,6 +158,15 @@ defmodule SecioEx.Client do
 
   defp maybe_opt(opts, _key, nil), do: opts
   defp maybe_opt(opts, key, value), do: Keyword.put(opts, key, value)
+
+  # Req 0.7 introduced keyword options; 0.6 expects the pool name itself.
+  defp finch_options do
+    if Version.match?(to_string(Application.spec(:req, :vsn)), "~> 0.6.0") do
+      SecioEx.Finch
+    else
+      [name: SecioEx.Finch]
+    end
+  end
 
   defp maybe_put(map, _key, nil), do: map
   defp maybe_put(map, key, value), do: Map.put(map, key, value)

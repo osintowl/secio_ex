@@ -30,7 +30,7 @@ defmodule SecioEx.NportDataApi do
   `genInfo.regCik`, often with leading zeros.
   """
   def by_registrant(cik, opts \\ []) do
-    search("genInfo.regCik:#{cik}", opts)
+    search(SecioEx.Lucene.cik("genInfo.regCik", cik), opts)
   end
 
   SecioEx.Search.pages(size: 10)
